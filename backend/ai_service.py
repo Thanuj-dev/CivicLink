@@ -1,0 +1,82 @@
+import os
+import json
+import math
+import numpy as np
+from PIL import Image
+import tensorflow as tf
+
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "civiclink_mobilenetv2.keras")
+CLASS_NAMES = ["blocked_drain", "damaged_streetlight", "garbage", "road_damage"]
+
+model = None
+embedding_model = None
+
+if os.path.exists(MODEL_PATH):
+    model = tf.keras.models.load_model(MODEL_PATH)
+    # GlobalAveragePooling2D layer එකෙන් 1280-D visual feature embedding එක ගැනීම
+    embedding_model = tf.keras.Model(
+        inputs=model.input,
+        outputs=model.layers[-3].output
+    )
+    print("✅ CivicLink MobileNetV2 AI Model & Embedding Extractor loaded!")
+else:
+    print("⚠️ Warning: civiclink_mobilenetv2.keras not found in backend/ folder.")
+
+
+def analyze_complaint_image(image_path: str):
+    """
+    Image එක classify කර category, confidence සහ visual embedding vector එක ලබා දෙයි.
+    """
+    if model is None:
+        return {
+            "category": "road_damage",
+            "confidence": 0.0,
+            "embedding_json": None
+        }
+
+    img = Image.open(image_path).convert("RGB").resize((224, 224))
+    img_array = tf.keras.utils.img_to_array(img)
+    img_array = np.expand_dims(img_array, axis=0)
+
+    # 1. Category & Confidence Prediction
+    predictions = model.predict(img_array, verbose=0)[0]
+    best_idx = int(np.argmax(predictions))
+    confidence = round(float(predictions[best_idx]) * 100, 2)
+
+    # 2. Extract Visual Embedding Vector for Duplicate Detection
+    embedding_vec = embedding_model.predict(img_array, verbose=0)[0]
+    embedding_json = json.dumps(embedding_vec.tolist())
+
+    return {
+        "category": CLASS_NAMES[best_idx],
+        "confidence": confidence,
+        "embedding_json": embedding_json
+    }
+
+
+def calculate_gps_distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """
+    Haversine formula එකෙන් GPS locations 2ක් අතර දුර මීටර් (meters) වලින් ගණනය කරයි.
+    """
+    R = 6371000
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    d_phi = math.radians(lat2 - lat1)
+    d_lambda = math.radians(lon2 - lon1)
+
+    a = math.sin(d_phi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2) ** 2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return R * c
+
+
+def calculate_cosine_similarity(emb1_json: str, emb2_json: str) -> float:
+    """
+    Visual embeddings දෙකක් අතර Cosine Similarity (0.0 - 1.0) ගණනය කරයි.
+    """
+    if not emb1_json or not emb2_json:
+        return 0.0
+    v1 = np.array(json.loads(emb1_json), dtype=np.float32)
+    v2 = np.array(json.loads(emb2_json), dtype=np.float32)
+    norm = np.linalg.norm(v1) * np.linalg.norm(v2)
+    if norm == 0:
+        return 0.0
+    return float(np.dot(v1, v2) / norm)
