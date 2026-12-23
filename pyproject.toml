@@ -1,2 +1,18 @@
+[project]
+name = "civiclink"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "pydantic",
+    "python-multipart",
+    "pyjwt",
+    "passlib[bcrypt]",
+    "sqlalchemy",
+    "pymysql",
+    "python-dotenv",
+]
+
 [tool.vercel]
 entrypoint = "backend.main:app"
