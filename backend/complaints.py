@@ -1,5 +1,5 @@
 import os
-import shutil
+import re
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -9,6 +9,7 @@ from backend.database import get_db
 from backend.models import Complaint, User
 from backend.schemas import ComplaintResponse
 from backend.rules import evaluate_complaint_rules
+from backend.auth import require_admin_or_officer
 from backend.ai_service import (
     analyze_complaint_image,
     calculate_gps_distance_meters,
@@ -23,13 +24,37 @@ router = APIRouter(
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
+
 
 def save_uploaded_file(file: UploadFile) -> tuple[str, str]:
+    # 1. Validate file extension
+    original_name = os.path.basename(file.filename or "")
+    ext = os.path.splitext(original_name)[1].lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid file type. Only JPG, JPEG, PNG, and WEBP images are allowed."
+        )
+
+    # 2. Validate file size (max 5MB)
+    contents = file.file.read()
+    if len(contents) > MAX_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail="File too large. Maximum allowed size is 5MB."
+        )
+
+    # 3. Sanitize filename to prevent path traversal
+    clean_base = re.sub(r"[^a-zA-Z0-9_-]", "_", os.path.splitext(original_name)[0])[:40]
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    safe_filename = f"{timestamp}_{file.filename.replace(' ', '_')}"
+    safe_filename = f"{timestamp}_{clean_base}{ext}"
     file_path = os.path.join(UPLOAD_DIR, safe_filename)
+
     with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+        buffer.write(contents)
+
     return f"/uploads/{safe_filename}", file_path
 
 
@@ -49,7 +74,7 @@ def create_complaint(
     if not citizen:
         raise HTTPException(status_code=404, detail="Citizen user not found")
 
-    # 2. Save complaint image
+    # 2. Validate & Save complaint image
     image_url, local_file_path = save_uploaded_file(image)
 
     # 3. AI Classification & Embedding Extraction (MobileNetV2)
@@ -74,7 +99,6 @@ def create_complaint(
         )
         similarity = calculate_cosine_similarity(embedding_json, existing.image_embedding)
 
-        # මීටර් 50ක් ඇතුළත නම් සහ (visual similarity >= 0.80 හෝ මීටර් 15ක් ඇතුළත එකම ගැටලුව නම්)
         if distance_m <= 50.0 and (similarity >= 0.80 or distance_m <= 15.0):
             is_duplicate = True
             duplicate_of_id = existing.complaint_id
@@ -130,7 +154,8 @@ def assign_officer(
     complaint_id: int,
     officer_id: int = Form(...),
     priority: Optional[str] = Form(None),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_admin_or_officer)
 ):
     complaint = db.query(Complaint).filter(Complaint.complaint_id == complaint_id).first()
     if not complaint:
@@ -155,7 +180,8 @@ def resolve_complaint(
     complaint_id: int,
     resolution_notes: str = Form(...),
     proof_image: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_admin_or_officer)
 ):
     complaint = db.query(Complaint).filter(Complaint.complaint_id == complaint_id).first()
     if not complaint:
