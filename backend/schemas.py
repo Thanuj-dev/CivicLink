@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 class UserCreate(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=100)
-    email: EmailStr
+    email: str
     password: str = Field(..., min_length=8)
     phone: Optional[str] = None
     role: str = Field(default="citizen")  # 'citizen', 'admin', 'officer'
@@ -13,7 +13,7 @@ class UserCreate(BaseModel):
 
 
 class UserLogin(BaseModel):
-    email: EmailStr
+    email: str
     password: str
 
 
