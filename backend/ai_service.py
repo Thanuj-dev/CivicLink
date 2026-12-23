@@ -1,9 +1,17 @@
 import os
 import json
 import math
-import numpy as np
-from PIL import Image
-import tensorflow as tf
+
+try:
+    import numpy as np
+    from PIL import Image
+    import tensorflow as tf
+    AI_AVAILABLE = True
+except ImportError:
+    np = None
+    Image = None
+    tf = None
+    AI_AVAILABLE = False
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "civiclink_mobilenetv2.keras")
 CLASS_NAMES = ["blocked_drain", "damaged_streetlight", "garbage", "road_damage"]
@@ -11,23 +19,31 @@ CLASS_NAMES = ["blocked_drain", "damaged_streetlight", "garbage", "road_damage"]
 model = None
 embedding_model = None
 
-if os.path.exists(MODEL_PATH):
-    model = tf.keras.models.load_model(MODEL_PATH)
-    # GlobalAveragePooling2D layer එකෙන් 1280-D visual feature embedding එක ගැනීම
-    embedding_model = tf.keras.Model(
-        inputs=model.input,
-        outputs=model.layers[-3].output
-    )
-    print("✅ CivicLink MobileNetV2 AI Model & Embedding Extractor loaded!")
+if AI_AVAILABLE and os.path.exists(MODEL_PATH):
+    try:
+        model = tf.keras.models.load_model(MODEL_PATH)
+        # GlobalAveragePooling2D layer එකෙන් 1280-D visual feature embedding එක ගැනීම
+        embedding_model = tf.keras.Model(
+            inputs=model.input,
+            outputs=model.layers[-3].output
+        )
+        print("✅ CivicLink MobileNetV2 AI Model & Embedding Extractor loaded!")
+    except Exception as e:
+        print(f"⚠️ Warning: Could not load AI model: {e}")
+        model = None
+        embedding_model = None
 else:
-    print("⚠️ Warning: civiclink_mobilenetv2.keras not found in backend/ folder.")
+    if not AI_AVAILABLE:
+        print("ℹ️ AI dependencies (tensorflow/numpy/PIL) not installed. Running in lightweight mode.")
+    else:
+        print("⚠️ Warning: civiclink_mobilenetv2.keras not found in backend/ folder.")
 
 
 def analyze_complaint_image(image_path: str):
     """
     Image එක classify කර category, confidence සහ visual embedding vector එක ලබා දෙයි.
     """
-    if model is None:
+    if not AI_AVAILABLE or model is None or embedding_model is None:
         return {
             "category": "road_damage",
             "confidence": 0.0,
@@ -74,9 +90,18 @@ def calculate_cosine_similarity(emb1_json: str, emb2_json: str) -> float:
     """
     if not emb1_json or not emb2_json:
         return 0.0
-    v1 = np.array(json.loads(emb1_json), dtype=np.float32)
-    v2 = np.array(json.loads(emb2_json), dtype=np.float32)
-    norm = np.linalg.norm(v1) * np.linalg.norm(v2)
+
+    v1 = json.loads(emb1_json)
+    v2 = json.loads(emb2_json)
+
+    if len(v1) != len(v2) or len(v1) == 0:
+        return 0.0
+
+    dot_product = sum(a * b for a, b in zip(v1, v2))
+    norm1 = math.sqrt(sum(a * a for a in v1))
+    norm2 = math.sqrt(sum(b * b for b in v2))
+    norm = norm1 * norm2
+
     if norm == 0:
         return 0.0
-    return float(np.dot(v1, v2) / norm)
+    return float(dot_product / norm)
