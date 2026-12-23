@@ -16,10 +16,20 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# Enable CORS for React Web Portal & Mobile App
+# Allowed origins (add your Vercel URL in Render Environment Variable: FRONTEND_URL)
+frontend_url = os.getenv("FRONTEND_URL", "")
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:5500",
+    "http://localhost:5500",
+    "http://127.0.0.1:3000",
+    "http://localhost:3000",
+]
+if frontend_url:
+    ALLOWED_ORIGINS.append(frontend_url.rstrip("/"))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -58,7 +68,7 @@ def database_health_check():
         return {
             "status": "healthy",
             "database": "connected",
-            "database_name": "civiclink_db"
+            "database_name": os.getenv("DB_NAME", "civiclink_db")
         }
     except SQLAlchemyError:
         return {
