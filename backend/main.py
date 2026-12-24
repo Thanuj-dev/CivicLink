@@ -16,13 +16,14 @@ app = FastAPI(
     version="2.0.0"
 )
 
-# Allowed origins (add your Vercel URL in Render Environment Variable: FRONTEND_URL)
+# Allowed origins
 frontend_url = os.getenv("FRONTEND_URL", "")
 ALLOWED_ORIGINS = [
     "http://127.0.0.1:5500",
     "http://localhost:5500",
     "http://127.0.0.1:3000",
     "http://localhost:3000",
+    "https://civic-link-gwlu.vercel.app",
 ]
 if frontend_url:
     ALLOWED_ORIGINS.append(frontend_url.rstrip("/"))
@@ -35,12 +36,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Create database tables
-Base.metadata.create_all(bind=engine)
+# Create database tables safely (won't crash serverless cold start if DB is unreachable)
+try:
+    Base.metadata.create_all(bind=engine)
+except Exception as e:
+    print(f"⚠️ Warning: Could not create tables on startup: {e}")
 
-# Mount uploads directory to serve images
-os.makedirs("uploads", exist_ok=True)
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+# Mount uploads directory to serve images (use /tmp/uploads on Vercel)
+UPLOAD_DIR = "/tmp/uploads" if os.environ.get("VERCEL") else "uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 # Register Routers
 app.include_router(auth_router)
@@ -70,8 +75,9 @@ def database_health_check():
             "database": "connected",
             "database_name": os.getenv("DB_NAME", "civiclink_db")
         }
-    except SQLAlchemyError:
+    except SQLAlchemyError as e:
         return {
             "status": "unhealthy",
-            "database": "disconnected"
+            "database": "disconnected",
+            "error": str(e)
         }
