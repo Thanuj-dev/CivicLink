@@ -13,7 +13,8 @@ from backend.complaints import router as complaints_router
 app = FastAPI(
     title="CivicLink 2.0 API",
     description="AI-Powered Community Issue Reporting and Resolution Platform",
-    version="2.0.0"
+    version="2.0.0",
+    root_path="/api"
 )
 
 # Allowed origins
