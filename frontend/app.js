@@ -192,6 +192,12 @@ function applyLanguage() {
     });
 }
 
+// Helper for Base64 & legacy image URLs
+function getImageSrc(url) {
+    if (!url) return "";
+    return url.startsWith("data:") ? url : `${API_BASE}${url}`;
+}
+
 // ==========================================
 // 1. AUTHENTICATION (index.html)
 // ==========================================
@@ -353,7 +359,6 @@ function initCitizenPortal() {
         updatePin(pos.lat, pos.lng);
     });
 
-    // Enter key එක එබුවම location search කරන්න
     const searchInput = document.getElementById("comp-loc-search");
     if (searchInput) {
         searchInput.addEventListener("keydown", (e) => {
@@ -387,7 +392,7 @@ function getCurrentLocation() {
     );
 }
 
-// ⭐ NEW: OpenStreetMap Nominatim Location Search
+// OpenStreetMap Nominatim Location Search
 async function searchLocation() {
     const searchInput = document.getElementById("comp-loc-search") || document.getElementById("comp-loc-text");
     const statusEl = document.getElementById("loc-search-status");
@@ -512,7 +517,7 @@ async function loadCitizenComplaints() {
 
     container.innerHTML = mine.map(c => `
         <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex gap-4">
-            <img src="${API_BASE}${c.image_url}" class="w-28 h-28 object-cover rounded-xl bg-slate-800 shrink-0">
+            <img src="${getImageSrc(c.image_url)}" class="w-28 h-28 object-cover rounded-xl bg-slate-800 shrink-0">
             <div class="flex-1 space-y-1">
                 <div class="flex justify-between items-start">
                     <h3 class="font-bold text-sm">${c.title}</h3>
@@ -568,7 +573,7 @@ async function loadAdminComplaints() {
     adminGrid.innerHTML = complaints.map(c => `
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
             <div class="relative">
-                <img src="${API_BASE}${c.image_url}" class="w-full h-44 object-cover bg-slate-800">
+                <img src="${getImageSrc(c.image_url)}" class="w-full h-44 object-cover bg-slate-800">
                 <span class="absolute top-3 right-3 text-xs px-2.5 py-1 rounded-full font-semibold ${statusColor(c.status)}">
                     ${c.status}
                 </span>
