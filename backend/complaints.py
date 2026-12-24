@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -25,11 +26,16 @@ UPLOAD_DIR = "/tmp/uploads" if os.environ.get("VERCEL") else "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp"
+}
 MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 def save_uploaded_file(file: UploadFile) -> tuple[str, str]:
-    # 1. Validate file extension
     original_name = os.path.basename(file.filename or "")
     ext = os.path.splitext(original_name)[1].lower()
     if ext not in ALLOWED_EXTENSIONS:
@@ -38,7 +44,6 @@ def save_uploaded_file(file: UploadFile) -> tuple[str, str]:
             detail="Invalid file type. Only JPG, JPEG, PNG, and WEBP images are allowed."
         )
 
-    # 2. Validate file size (max 5MB)
     contents = file.file.read()
     if len(contents) > MAX_FILE_SIZE_BYTES:
         raise HTTPException(
@@ -46,7 +51,7 @@ def save_uploaded_file(file: UploadFile) -> tuple[str, str]:
             detail="File too large. Maximum allowed size is 5MB."
         )
 
-    # 3. Sanitize filename to prevent path traversal
+    # Save temp copy locally for AI processing if needed
     clean_base = re.sub(r"[^a-zA-Z0-9_-]", "_", os.path.splitext(original_name)[0])[:40]
     timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
     safe_filename = f"{timestamp}_{clean_base}{ext}"
@@ -55,7 +60,12 @@ def save_uploaded_file(file: UploadFile) -> tuple[str, str]:
     with open(file_path, "wb") as buffer:
         buffer.write(contents)
 
-    return f"/uploads/{safe_filename}", file_path
+    # Convert to Base64 data URL so images persist in TiDB Cloud on Vercel
+    mime_type = MIME_TYPES.get(ext, "image/jpeg")
+    encoded = base64.b64encode(contents).decode("utf-8")
+    data_url = f"data:{mime_type};base64,{encoded}"
+
+    return data_url, file_path
 
 
 @router.post("/", response_model=ComplaintResponse)
@@ -69,21 +79,17 @@ def create_complaint(
     image: UploadFile = File(...),
     db: Session = Depends(get_db)
 ):
-    # 1. Verify citizen exists
     citizen = db.query(User).filter(User.user_id == citizen_id).first()
     if not citizen:
         raise HTTPException(status_code=404, detail="Citizen user not found")
 
-    # 2. Validate & Save complaint image
     image_url, local_file_path = save_uploaded_file(image)
 
-    # 3. AI Classification & Embedding Extraction (MobileNetV2)
-    ai_result = analyze_complaint_image(local_file_path)
+    ai_result = analyze_complaint_image(local_file_path, title=title, description=description or "")
     detected_category = ai_result["category"]
     confidence_score = ai_result["confidence"]
     embedding_json = ai_result["embedding_json"]
 
-    # 4. Duplicate Detection (Same Category + Within 50m GPS + High Visual Similarity)
     is_duplicate = False
     duplicate_of_id = None
 
@@ -104,7 +110,6 @@ def create_complaint(
             duplicate_of_id = existing.complaint_id
             break
 
-    # 5. Evaluate rules for priority & department
     rule_result = evaluate_complaint_rules(
         category=detected_category,
         description=description,
