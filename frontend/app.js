@@ -353,6 +353,17 @@ function initCitizenPortal() {
         updatePin(pos.lat, pos.lng);
     });
 
+    // Enter key එක එබුවම location search කරන්න
+    const searchInput = document.getElementById("comp-loc-search");
+    if (searchInput) {
+        searchInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                searchLocation();
+            }
+        });
+    }
+
     loadCitizenComplaints();
 }
 
@@ -364,11 +375,56 @@ function updatePin(lat, lng) {
 
 function getCurrentLocation() {
     if (!navigator.geolocation) return alert("Geolocation not supported");
-    navigator.geolocation.getCurrentPosition((pos) => {
-        const { latitude, longitude } = pos.coords;
-        map.setView([latitude, longitude], 16);
-        updatePin(latitude, longitude);
-    });
+    navigator.geolocation.getCurrentPosition(
+        (pos) => {
+            const { latitude, longitude } = pos.coords;
+            map.setView([latitude, longitude], 16);
+            updatePin(latitude, longitude);
+        },
+        (err) => {
+            alert("GPS location ලබාගත නොහැක: " + err.message + ". කරුණාකර පහළින් ස්ථානය Search කරන්න.");
+        }
+    );
+}
+
+// ⭐ NEW: OpenStreetMap Nominatim Location Search
+async function searchLocation() {
+    const searchInput = document.getElementById("comp-loc-search") || document.getElementById("comp-loc-text");
+    const statusEl = document.getElementById("loc-search-status");
+    const query = searchInput ? searchInput.value.trim() : "";
+
+    if (!query) {
+        if (statusEl) statusEl.textContent = "කරුණාකර තැනක නමක් type කරන්න (උදා: Vavuniya, Kandy, Colombo).";
+        return;
+    }
+
+    if (statusEl) statusEl.textContent = "Searching location...";
+
+    try {
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&countrycodes=lk&limit=1`;
+        const response = await fetch(url);
+        const data = await response.json();
+
+        if (!data || data.length === 0) {
+            if (statusEl) statusEl.textContent = "Location එක හොයාගන්න බැරි වුණා. වෙනත් නමක් try කරන්න.";
+            return;
+        }
+
+        const lat = parseFloat(data[0].lat);
+        const lon = parseFloat(data[0].lon);
+        const displayName = data[0].display_name;
+
+        map.setView([lat, lon], 15);
+        updatePin(lat, lon);
+
+        const locTextInput = document.getElementById("comp-loc-text");
+        if (locTextInput) locTextInput.value = displayName;
+
+        if (statusEl) statusEl.textContent = `✅ Selected: ${displayName}`;
+    } catch (error) {
+        if (statusEl) statusEl.textContent = "Search කරද්දී error එකක් ආවා. ආයෙත් try කරන්න.";
+        console.error(error);
+    }
 }
 
 function previewImage(event) {
@@ -427,6 +483,8 @@ if (complaintForm) {
 
             complaintForm.reset();
             document.getElementById("image-preview").classList.add("hidden");
+            const statusEl = document.getElementById("loc-search-status");
+            if (statusEl) statusEl.textContent = "";
             loadCitizenComplaints();
         } catch (err) {
             alert(err.message);
