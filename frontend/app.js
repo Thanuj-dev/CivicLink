@@ -168,6 +168,7 @@ function setLanguage(lang) {
     applyLanguage();
     if (document.getElementById("citizen-complaints-list")) loadCitizenComplaints();
     if (document.getElementById("admin-complaints-grid")) loadAdminComplaints();
+    if (document.getElementById("officer-complaints-grid")) loadOfficerComplaints();
 }
 
 function applyLanguage() {
@@ -265,8 +266,11 @@ if (loginForm) {
             localStorage.setItem("civiclink_token", data.access_token);
             localStorage.setItem("civiclink_user", JSON.stringify(data.user));
 
+            // Role-based redirect
             if (data.user.role === "citizen") {
                 window.location.href = "citizen.html";
+            } else if (data.user.role === "officer") {
+                window.location.href = "officer.html";
             } else {
                 window.location.href = "admin.html";
             }
@@ -392,7 +396,6 @@ function getCurrentLocation() {
     );
 }
 
-// OpenStreetMap Nominatim Location Search
 async function searchLocation() {
     const searchInput = document.getElementById("comp-loc-search") || document.getElementById("comp-loc-text");
     const statusEl = document.getElementById("loc-search-status");
@@ -539,22 +542,25 @@ async function loadCitizenComplaints() {
 }
 
 // ==========================================
-// 3. ADMIN & OFFICER DASHBOARD (admin.html)
+// 3. MUNICIPAL ADMIN DASHBOARD (admin.html)
 // ==========================================
+let cachedOfficers = [];
+
 const adminGrid = document.getElementById("admin-complaints-grid");
 if (adminGrid) {
     const user = JSON.parse(localStorage.getItem("civiclink_user"));
-    if (!user || user.role === "citizen") window.location.href = "index.html";
+    if (!user) window.location.href = "index.html";
+    else if (user.role === "citizen") window.location.href = "citizen.html";
+    else if (user.role === "officer") window.location.href = "officer.html";
 
     document.getElementById("user-greeting").textContent = `${user.full_name} (${user.role.toUpperCase()})`;
     document.getElementById("role-badge").textContent = user.role;
-    loadAdminComplaints();
 
-    if (user.role === "admin") {
-        const usersSection = document.getElementById("manage-users-section");
-        if (usersSection) usersSection.classList.remove("hidden");
-        loadAdminUsers();
-    }
+    const usersSection = document.getElementById("manage-users-section");
+    if (usersSection) usersSection.classList.remove("hidden");
+
+    // Load officers first so dropdowns are populated when complaints render
+    loadAdminUsers().then(() => loadAdminComplaints());
 }
 
 async function loadAdminComplaints() {
@@ -574,9 +580,9 @@ async function loadAdminComplaints() {
     document.getElementById("stat-duplicates").textContent = complaints.filter(c => c.is_duplicate).length;
     document.getElementById("stat-resolved").textContent = complaints.filter(c => c.status === "Resolved").length;
 
-    const user = JSON.parse(localStorage.getItem("civiclink_user"));
-
-    adminGrid.innerHTML = complaints.map(c => `
+    adminGrid.innerHTML = complaints.map(c => {
+        const assignedOfficer = cachedOfficers.find(o => o.user_id === c.assigned_officer_id);
+        return `
         <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
             <div class="relative">
                 <img src="${getImageSrc(c.image_url)}" class="w-full h-44 object-cover bg-slate-800">
@@ -594,15 +600,21 @@ async function loadAdminComplaints() {
                     <h3 class="font-bold text-base">#${c.complaint_id} - ${c.title}</h3>
                     <p class="text-xs text-slate-400 mt-1">${c.recommended_department}</p>
                     <p class="text-[11px] text-slate-500 mt-1">📍 GPS: ${c.latitude}, ${c.longitude}</p>
+                    ${assignedOfficer ? `<p class="text-[11px] text-blue-300 mt-1">👤 Assigned: ${assignedOfficer.full_name} (${assignedOfficer.department || 'General'})</p>` : ""}
                 </div>
 
                 <div class="pt-3 border-t border-slate-800 space-y-2">
-                    ${user.role === "admin" && c.status === "Pending" ? `
+                    ${c.status === "Pending" ? `
                         <div class="flex gap-2">
-                            <input type="number" id="officer-input-${c.complaint_id}" placeholder="Officer ID"
-                                class="w-24 px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs">
+                            <select id="officer-input-${c.complaint_id}"
+                                class="flex-1 min-w-0 px-2.5 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-white">
+                                <option value="">Select Officer...</option>
+                                ${cachedOfficers.map(o => `
+                                    <option value="${o.user_id}">${o.full_name} (${o.department || 'General'})</option>
+                                `).join("")}
+                            </select>
                             <button onclick="assignOfficer(${c.complaint_id})"
-                                class="flex-1 py-1.5 bg-[#8D153A] hover:bg-[#a81945] rounded-lg text-xs font-semibold">
+                                class="px-3 py-1.5 bg-[#8D153A] hover:bg-[#a81945] rounded-lg text-xs font-semibold shrink-0">
                                 ${dict.btn_assign}
                             </button>
                         </div>
@@ -619,12 +631,12 @@ async function loadAdminComplaints() {
                 </div>
             </div>
         </div>
-    `).join("");
+    `}).join("");
 }
 
 async function assignOfficer(complaintId) {
     const officerId = document.getElementById(`officer-input-${complaintId}`).value;
-    if (!officerId) return alert("Enter a valid Officer User ID");
+    if (!officerId) return alert("Please select a Field Officer from the dropdown.");
 
     const token = localStorage.getItem("civiclink_token");
     const formData = new FormData();
@@ -643,127 +655,65 @@ async function assignOfficer(complaintId) {
     }
 }
 
-function openResolveModal(compId) {
-    document.getElementById("resolve-comp-id").value = compId;
-    document.getElementById("resolve-modal").classList.remove("hidden");
-}
-
-function closeResolveModal() {
-    document.getElementById("resolve-modal").classList.add("hidden");
-}
-
-async function submitResolution() {
-    const compId = document.getElementById("resolve-comp-id").value;
-    const notes = document.getElementById("resolve-notes").value;
-    const proofFile = document.getElementById("resolve-proof").files[0];
-
-    if (!notes || !proofFile) return alert("Please enter notes and upload a proof image.");
-
-    const token = localStorage.getItem("civiclink_token");
-    const formData = new FormData();
-    formData.append("resolution_notes", notes);
-    formData.append("proof_image", proofFile);
-
-    const res = await fetch(`${API_BASE}/complaints/${compId}/resolve`, {
-        method: "PUT",
-        headers: { "Authorization": `Bearer ${token}` },
-        body: formData
-    });
-    if (res.ok) {
-        closeResolveModal();
-        loadAdminComplaints();
-    } else {
-        const err = await res.json();
-        alert(err.detail || "Failed to resolve complaint");
-    }
-}
-
 // ==========================================
-// 4. ADMIN USER MANAGEMENT PANEL
+// 4. FIELD OFFICER PORTAL (officer.html)
 // ==========================================
-async function loadAdminUsers() {
-    const tbody = document.getElementById("admin-users-tbody");
-    if (!tbody) return;
+const officerGrid = document.getElementById("officer-complaints-grid");
+if (officerGrid) {
+    const user = JSON.parse(localStorage.getItem("civiclink_user"));
+    if (!user) window.location.href = "index.html";
+    else if (user.role === "citizen") window.location.href = "citizen.html";
+    else if (user.role === "admin") window.location.href = "admin.html";
 
-    const token = localStorage.getItem("civiclink_token");
-    try {
-        const res = await fetch(`${API_BASE}/auth/users`, {
-            headers: { "Authorization": `Bearer ${token}` }
-        });
-        if (!res.ok) return;
-        const users = await res.json();
+    document.getElementById("user-greeting").textContent = `${user.full_name} (ID: #${user.user_id})`;
+    const deptLabel = document.getElementById("officer-dept-label");
+    if (deptLabel) deptLabel.textContent = `Department: ${user.department || 'General'} • ක්ෂේත්‍ර නිලධාරී ද්වාරය`;
 
-        tbody.innerHTML = users.map(u => `
-            <tr class="hover:bg-slate-800/40">
-                <td class="px-3 py-2 font-mono text-slate-400">#${u.user_id}</td>
-                <td class="px-3 py-2 font-semibold text-white">${u.full_name}</td>
-                <td class="px-3 py-2">${u.email}</td>
-                <td class="px-3 py-2">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
-                        u.role === 'admin' ? 'bg-red-500/20 text-red-300' :
-                        u.role === 'officer' ? 'bg-blue-500/20 text-blue-300' :
-                        'bg-slate-700 text-slate-300'
-                    }">${u.role}${u.department ? ` (${u.department})` : ''}</span>
-                </td>
-                <td class="px-3 py-2 flex gap-2 items-center">
-                    <select id="role-sel-${u.user_id}" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
-                        <option value="citizen" ${u.role === 'citizen' ? 'selected' : ''}>Citizen</option>
-                        <option value="officer" ${u.role === 'officer' ? 'selected' : ''}>Officer</option>
-                        <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
-                    </select>
-                    <select id="dept-sel-${u.user_id}" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
-                        <option value="">No Dept</option>
-                        <option value="Road" ${u.department === 'Road' ? 'selected' : ''}>Road</option>
-                        <option value="Waste" ${u.department === 'Waste' ? 'selected' : ''}>Waste</option>
-                        <option value="Drainage" ${u.department === 'Drainage' ? 'selected' : ''}>Drainage</option>
-                        <option value="Lighting" ${u.department === 'Lighting' ? 'selected' : ''}>Lighting</option>
-                    </select>
-                </td>
-                <td class="px-3 py-2 text-right">
-                    <button onclick="saveUserRole(${u.user_id})"
-                        class="px-3 py-1 bg-[#00534E] hover:bg-[#006b65] text-white rounded text-xs font-semibold">
-                        Save
-                    </button>
-                </td>
-            </tr>
-        `).join("");
-    } catch (err) {
-        console.error("Failed to load users:", err);
+    loadOfficerComplaints();
+}
+
+async function loadOfficerComplaints() {
+    const dict = TRANSLATIONS[getLang()];
+    const user = JSON.parse(localStorage.getItem("civiclink_user"));
+    const grid = document.getElementById("officer-complaints-grid");
+    if (!grid) return;
+
+    const res = await fetch(`${API_BASE}/complaints/`);
+    const all = await res.json();
+
+    // Filter only issues assigned to this officer
+    const myTasks = all.filter(c => c.assigned_officer_id === user.user_id);
+
+    document.getElementById("off-stat-total").textContent = myTasks.length;
+    document.getElementById("off-stat-active").textContent = myTasks.filter(c => c.status !== "Resolved").length;
+    document.getElementById("off-stat-resolved").textContent = myTasks.filter(c => c.status === "Resolved").length;
+
+    if (myTasks.length === 0) {
+        grid.innerHTML = `<div class="col-span-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-slate-400 text-sm">
+            No issues assigned to you yet. Check back after the Municipal Admin assigns a task!
+        </div>`;
+        return;
     }
-}
 
-async function saveUserRole(userId) {
-    const token = localStorage.getItem("civiclink_token");
-    const role = document.getElementById(`role-sel-${userId}`).value;
-    const department = document.getElementById(`dept-sel-${userId}`).value || null;
+    grid.innerHTML = myTasks.map(c => `
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden flex flex-col">
+            <div class="relative">
+                <img src="${getImageSrc(c.image_url)}" class="w-full h-44 object-cover bg-slate-800">
+                <span class="absolute top-3 right-3 text-xs px-2.5 py-1 rounded-full font-semibold ${statusColor(c.status)}">
+                    ${c.status}
+                </span>
+            </div>
+            <div class="p-4 flex-1 flex flex-col justify-between space-y-3">
+                <div>
+                    <div class="flex justify-between items-center text-xs text-amber-400 font-semibold uppercase mb-1">
+                        <span>${c.ai_category.replace("_", " ")} (${c.ai_confidence}%)</span>
+                        <span class="${c.priority === 'High' ? 'text-red-400' : 'text-amber-300'}">${c.priority} Priority</span>
+                    </div>
+                    <h3 class="font-bold text-base">#${c.complaint_id} - ${c.title}</h3>
+                    <p class="text-xs text-slate-400 mt-1">${c.description || ""}</p>
+                    <p class="text-[11px] text-slate-500 mt-1">📍 GPS: ${c.latitude}, ${c.longitude}</p>
+                </div>
 
-    const res = await fetch(`${API_BASE}/auth/users/${userId}/role`, {
-        method: "PUT",
-        headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify({ role, department })
-    });
-
-    if (res.ok) {
-        alert(`User #${userId} updated to ${role.toUpperCase()}!`);
-        loadAdminUsers();
-    } else {
-        const err = await res.json();
-        alert(err.detail || "Failed to update role");
-    }
-}
-
-function statusColor(status) {
-    if (status === "Pending") return "bg-amber-500/20 text-amber-300";
-    if (status === "Assigned") return "bg-blue-500/20 text-blue-300";
-    if (status === "Resolved") return "bg-emerald-500/20 text-emerald-300";
-    return "bg-slate-700 text-slate-300";
-}
-
-document.addEventListener("DOMContentLoaded", applyLanguage);
-
-if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
-}
+                <div class="pt-3 border-t border-slate-800">
+                    ${c.status !== "Resolved" ? `
+                        <button onclick="openResolveModal(${
