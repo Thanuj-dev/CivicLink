@@ -1,8 +1,10 @@
 import os
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 import jwt
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException, Header, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from passlib.context import CryptContext
 
@@ -19,10 +21,14 @@ router = APIRouter(
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-# Load SECRET_KEY from .env or Render Environment Variables
 SECRET_KEY = os.getenv("SECRET_KEY", "civiclink_2_0_dev_only_change_in_production")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
+
+
+class RoleUpdateRequest(BaseModel):
+    role: str  # 'citizen', 'officer', 'admin'
+    department: Optional[str] = None
 
 
 def create_access_token(data: dict):
@@ -58,24 +64,31 @@ def require_admin_or_officer(current_user: dict = Depends(get_current_user)):
     return current_user
 
 
+def require_admin_only(current_user: dict = Depends(get_current_user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin access required"
+        )
+    return current_user
+
+
 @router.post("/register", response_model=UserResponse)
 def register_user(user_data: UserCreate, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(User.email == user_data.email).first()
     if existing_user:
         raise HTTPException(status_code=400, detail="Email already registered")
 
-    if user_data.role not in ["citizen", "admin", "officer"]:
-        raise HTTPException(status_code=400, detail="Invalid role. Must be citizen, admin, or officer")
-
     hashed_password = pwd_context.hash(user_data.password)
 
+    # Security: Public registrations are strictly forced to 'citizen'
     new_user = User(
         full_name=user_data.full_name,
         email=user_data.email,
         password_hash=hashed_password,
         phone=user_data.phone,
-        role=user_data.role,
-        department=user_data.department
+        role="citizen",
+        department=None
     )
 
     db.add(new_user)
@@ -102,4 +115,50 @@ def login_user(credentials: UserLogin, db: Session = Depends(get_db)):
         "access_token": access_token,
         "token_type": "bearer",
         "user": user
+    }
+
+
+@router.get("/users")
+def list_all_users(
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_admin_only)
+):
+    users = db.query(User).order_by(User.user_id.asc()).all()
+    return [
+        {
+            "user_id": u.user_id,
+            "full_name": u.full_name,
+            "email": u.email,
+            "phone": u.phone,
+            "role": u.role,
+            "department": u.department
+        }
+        for u in users
+    ]
+
+
+@router.put("/users/{user_id}/role")
+def update_user_role(
+    user_id: int,
+    payload: RoleUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: dict = Depends(require_admin_only)
+):
+    if payload.role not in {"citizen", "officer", "admin"}:
+        raise HTTPException(status_code=400, detail="Invalid role. Must be citizen, officer, or admin")
+
+    user = db.query(User).filter(User.user_id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    user.role = payload.role
+    user.department = payload.department if payload.role == "officer" else None
+    db.commit()
+    db.refresh(user)
+
+    return {
+        "message": "Role updated successfully",
+        "user_id": user.user_id,
+        "role": user.role,
+        "department": user.department
     }

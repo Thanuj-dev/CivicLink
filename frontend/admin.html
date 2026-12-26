@@ -92,6 +92,35 @@
             <p class="text-sm text-slate-500">Loading complaints...</p>
         </div>
 
+        <!-- Manage Users Panel (Visible to Admin only) -->
+        <section id="manage-users-section" class="hidden mt-10 bg-slate-900 border border-slate-800 rounded-2xl p-6">
+            <div class="flex flex-wrap gap-3 justify-between items-center mb-4">
+                <div>
+                    <h2 class="text-lg font-bold text-amber-400">Manage Users & Roles</h2>
+                    <p class="text-xs text-slate-400">Promote registered citizens to Field Officer or Municipal Admin.</p>
+                </div>
+                <button onclick="loadAdminUsers()" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-semibold rounded-lg border border-slate-700">
+                    Refresh Users
+                </button>
+            </div>
+
+            <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs text-slate-300">
+                    <thead class="text-[11px] uppercase bg-slate-950 text-slate-400 border-b border-slate-800">
+                        <tr>
+                            <th class="px-3 py-2">ID</th>
+                            <th class="px-3 py-2">Name</th>
+                            <th class="px-3 py-2">Email</th>
+                            <th class="px-3 py-2">Current Role</th>
+                            <th class="px-3 py-2">Change Role / Department</th>
+                            <th class="px-3 py-2 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="admin-users-tbody" class="divide-y divide-slate-800"></tbody>
+                </table>
+            </div>
+        </section>
+
     </main>
 
     <!-- Resolve Modal -->
@@ -115,6 +144,6 @@
         </div>
     </div>
 
-    <script src="app.js?v=2"></script>
+    <script src="app.js?v=3"></script>
 </body>
 </html>

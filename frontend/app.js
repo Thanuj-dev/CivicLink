@@ -221,9 +221,10 @@ function switchTab(tab) {
 }
 
 function toggleDeptField() {
-    const role = document.getElementById("reg-role").value;
+    const roleEl = document.getElementById("reg-role");
     const deptDiv = document.getElementById("dept-container");
-    deptDiv.classList.toggle("hidden", role !== "officer");
+    if (!roleEl || !deptDiv) return;
+    deptDiv.classList.toggle("hidden", roleEl.value !== "officer");
 }
 
 function showAlert(msg, isError = true) {
@@ -279,13 +280,12 @@ const registerForm = document.getElementById("register-form");
 if (registerForm) {
     registerForm.addEventListener("submit", async (e) => {
         e.preventDefault();
-        const role = document.getElementById("reg-role").value;
         const payload = {
             full_name: document.getElementById("reg-name").value,
             email: document.getElementById("reg-email").value,
             phone: document.getElementById("reg-phone").value,
-            role: role,
-            department: role === "officer" ? document.getElementById("reg-dept").value : null,
+            role: "citizen",
+            department: null,
             password: document.getElementById("reg-password").value
         };
 
@@ -549,6 +549,12 @@ if (adminGrid) {
     document.getElementById("user-greeting").textContent = `${user.full_name} (${user.role.toUpperCase()})`;
     document.getElementById("role-badge").textContent = user.role;
     loadAdminComplaints();
+
+    if (user.role === "admin") {
+        const usersSection = document.getElementById("manage-users-section");
+        if (usersSection) usersSection.classList.remove("hidden");
+        loadAdminUsers();
+    }
 }
 
 async function loadAdminComplaints() {
@@ -620,11 +626,13 @@ async function assignOfficer(complaintId) {
     const officerId = document.getElementById(`officer-input-${complaintId}`).value;
     if (!officerId) return alert("Enter a valid Officer User ID");
 
+    const token = localStorage.getItem("civiclink_token");
     const formData = new FormData();
     formData.append("officer_id", officerId);
 
     const res = await fetch(`${API_BASE}/complaints/${complaintId}/assign`, {
         method: "PUT",
+        headers: { "Authorization": `Bearer ${token}` },
         body: formData
     });
     if (res.ok) {
@@ -651,19 +659,99 @@ async function submitResolution() {
 
     if (!notes || !proofFile) return alert("Please enter notes and upload a proof image.");
 
+    const token = localStorage.getItem("civiclink_token");
     const formData = new FormData();
     formData.append("resolution_notes", notes);
     formData.append("proof_image", proofFile);
 
     const res = await fetch(`${API_BASE}/complaints/${compId}/resolve`, {
         method: "PUT",
+        headers: { "Authorization": `Bearer ${token}` },
         body: formData
     });
     if (res.ok) {
         closeResolveModal();
         loadAdminComplaints();
     } else {
-        alert("Failed to resolve complaint");
+        const err = await res.json();
+        alert(err.detail || "Failed to resolve complaint");
+    }
+}
+
+// ==========================================
+// 4. ADMIN USER MANAGEMENT PANEL
+// ==========================================
+async function loadAdminUsers() {
+    const tbody = document.getElementById("admin-users-tbody");
+    if (!tbody) return;
+
+    const token = localStorage.getItem("civiclink_token");
+    try {
+        const res = await fetch(`${API_BASE}/auth/users`, {
+            headers: { "Authorization": `Bearer ${token}` }
+        });
+        if (!res.ok) return;
+        const users = await res.json();
+
+        tbody.innerHTML = users.map(u => `
+            <tr class="hover:bg-slate-800/40">
+                <td class="px-3 py-2 font-mono text-slate-400">#${u.user_id}</td>
+                <td class="px-3 py-2 font-semibold text-white">${u.full_name}</td>
+                <td class="px-3 py-2">${u.email}</td>
+                <td class="px-3 py-2">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase ${
+                        u.role === 'admin' ? 'bg-red-500/20 text-red-300' :
+                        u.role === 'officer' ? 'bg-blue-500/20 text-blue-300' :
+                        'bg-slate-700 text-slate-300'
+                    }">${u.role}${u.department ? ` (${u.department})` : ''}</span>
+                </td>
+                <td class="px-3 py-2 flex gap-2 items-center">
+                    <select id="role-sel-${u.user_id}" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
+                        <option value="citizen" ${u.role === 'citizen' ? 'selected' : ''}>Citizen</option>
+                        <option value="officer" ${u.role === 'officer' ? 'selected' : ''}>Officer</option>
+                        <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+                    </select>
+                    <select id="dept-sel-${u.user_id}" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs">
+                        <option value="">No Dept</option>
+                        <option value="Road" ${u.department === 'Road' ? 'selected' : ''}>Road</option>
+                        <option value="Waste" ${u.department === 'Waste' ? 'selected' : ''}>Waste</option>
+                        <option value="Drainage" ${u.department === 'Drainage' ? 'selected' : ''}>Drainage</option>
+                        <option value="Lighting" ${u.department === 'Lighting' ? 'selected' : ''}>Lighting</option>
+                    </select>
+                </td>
+                <td class="px-3 py-2 text-right">
+                    <button onclick="saveUserRole(${u.user_id})"
+                        class="px-3 py-1 bg-[#00534E] hover:bg-[#006b65] text-white rounded text-xs font-semibold">
+                        Save
+                    </button>
+                </td>
+            </tr>
+        `).join("");
+    } catch (err) {
+        console.error("Failed to load users:", err);
+    }
+}
+
+async function saveUserRole(userId) {
+    const token = localStorage.getItem("civiclink_token");
+    const role = document.getElementById(`role-sel-${userId}`).value;
+    const department = document.getElementById(`dept-sel-${userId}`).value || null;
+
+    const res = await fetch(`${API_BASE}/auth/users/${userId}/role`, {
+        method: "PUT",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify({ role, department })
+    });
+
+    if (res.ok) {
+        alert(`User #${userId} updated to ${role.toUpperCase()}!`);
+        loadAdminUsers();
+    } else {
+        const err = await res.json();
+        alert(err.detail || "Failed to update role");
     }
 }
 
